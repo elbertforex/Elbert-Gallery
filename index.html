@@ -1,0 +1,217 @@
+<!DOCTYPE html><html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Elbert — Web Image Searcher (Upgraded)</title>
+<style>
+  :root{
+    --bg:#0f1720; --card:#0b1220; --accent:#ff6b6b; --muted:#9aa4b2;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    font-family:Inter, "Segoe UI", Roboto, Arial;
+    background:linear-gradient(180deg,var(--bg),#061018 120%);
+    color:#e6eef6;
+  }header{ padding:20px; display:flex; gap:16px; align-items:center; justify-content:center; flex-wrap:wrap; position:sticky; top:0; background:rgba(0,0,0,0.35); z-index:40; backdrop-filter:blur(8px); }
+
+.brand{ font-weight:700; font-size:20px; color:var(--accent);}
+
+.search-bar{ display:flex; gap:8px; width:100%; max-width:900px;} .search-bar input{ flex:1; padding:12px; border-radius:10px; border:none; background:rgba(255,255,255,0.07); color:white;} .search-bar button{ padding:10px 14px; border:none; border-radius:8px; background:var(--accent); color:white; cursor:pointer; font-weight:600;}
+
+.hint{ width:100%; text-align:center; color:var(--muted); font-size:13px; margin-top:5px;}
+
+main{ padding:20px; max-width:1200px; margin:0 auto;}
+
+/* Masonry grid */ #grid{ column-gap:15px; } @media(min-width:1000px){ #grid{ column-count:4; }} @media(max-width:999px){ #grid{ column-count:3; }} @media(max-width:700px){ #grid{ column-count:2; }} @media(max-width:480px){ #grid{ column-count:1; }}
+
+.card{ break-inside:avoid; margin-bottom:16px; background:var(--card); border-radius:12px; overflow:hidden; position:relative; box-shadow:0 6px 18px rgba(0,0,0,0.55); transition:transform .18s ease; } .card:hover{ transform:translateY(-5px);} .card img{ width:100%; display:block; }
+
+.meta{ position:absolute; bottom:10px; left:10px; right:10px; display:flex; justify-content:space-between; align-items:center; background:rgba(0,0,0,0.35); padding:6px 8px; border-radius:8px; }
+
+.icon-btn{ padding:6px 8px; background:rgba(255,255,255,0.1); border:none; color:white; cursor:pointer; border-radius:6px; font-size:12px; } .fav.active{ background:var(--accent) !important; }
+
+/* Modal */ .modal{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,0.7); z-index:100; padding:20px; } .modal.open{ display:flex; } .modal-card{ background:var(--card); border-radius:12px; width:100%; max-width:1100px; max-height:90vh; overflow:hidden; display:grid; grid-template-columns:1fr 330px; } @media(max-width:860px){ .modal-card{ grid-template-columns:1fr; }}
+
+.modal-left{ background:#000; display:flex; align-items:center; justify-content:center; } .modal-left img{ max-width:100%; max-height:90vh; }
+
+.modal-right{ padding:16px; display:flex; flex-direction:column; gap:12px; }
+
+.toast{ position:fixed; right:20px; bottom:20px; padding:10px 14px; background:#000a; color:white; border-radius:10px; display:none; } .toast.show{ display:block; } </style>
+
+</head>
+<body><header>
+  <div class="brand">Elbert Gallery</div>
+  <div class="search-bar">
+    <input id="q" placeholder="Search images..." />
+    <button id="searchBtn">Search</button>
+    <button id="apiKeyBtn">API Key</button>
+  </div>
+  <div class="hint">Upgrade: Favorites • Quality select • Keyboard navigation • Masonry</div>
+</header><main>
+  <div id="grid"></div>
+  <div id="status" style="text-align:center;color:var(--muted);margin-top:10px;">Ready</div>
+</main><!-- Modal --><div id="modal" class="modal">
+  <div class="modal-card">
+    <div class="modal-left"><img id="modalImg"></div>
+    <div class="modal-right">
+      <h3 id="modalTitle"></h3>
+      <div id="modalInfo" style="color:var(--muted);font-size:13px;"></div><label>Quality:</label>
+  <select id="qualitySel">
+    <option value="medium">Medium</option>
+    <option value="large">Large</option>
+    <option value="original">Original (HD)</option>
+  </select>
+
+  <button id="downloadBtn" class="icon-btn">⬇ Download</button>
+  <button id="copyBtn" class="icon-btn">🔗 Copy URL</button>
+  <button id="favBtn" class="icon-btn">❤️ Favorite</button>
+  <button id="closeModal" class="icon-btn">✕ Close</button>
+</div>
+<img src="favicon = fa-facebook">
+  </div>
+</div><div id="toast" class="toast"></div><script>
+
+let API_KEY = localStorage.getItem("PEXELS_KEY") || "";
+let query = "nature";
+let page = 1;
+let loading = false;
+const per_page = 18;
+const grid = document.getElementById("grid");
+const statusEl = document.getElementById("status");
+let favorites = JSON.parse(localStorage.getItem("ELBERT_FAV")) || [];
+
+function toast(msg){
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  setTimeout(()=>t.classList.remove("show"),2000);
+}
+
+document.getElementById("apiKeyBtn").onclick = ()=>{
+  const key = prompt("Masukkan Pexels API Key", API_KEY);
+  if(key){ API_KEY = key; localStorage.setItem("PEXELS_KEY",key); toast("API Key disimpan."); }
+};
+
+document.getElementById("searchBtn").onclick = ()=>{
+  query = document.getElementById("q").value.trim();
+  if(!query) return toast("Masukkan kata pencarian");
+  page = 1;
+  grid.innerHTML = "";
+  fetchImages();
+};
+
+async function fetchImages(){
+  if(!API_KEY) return toast("Set API KEY dulu");
+  if(loading) return;
+  loading = true;
+  statusEl.textContent = "Loading...";
+
+  try{
+    const res = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&page=${page}&per_page=${per_page}`,{
+      headers:{ Authorization: API_KEY }
+    });
+
+    const data = await res.json();
+    if(!data.photos) return;
+    appendImages(data.photos);
+    page++;
+    statusEl.textContent = "Ready";
+  }catch(e){ toast("Error"); }
+  loading=false;
+}
+
+function appendImages(list){
+  list.forEach(p=>{
+    const card = document.createElement("div");
+    card.className="card";
+
+    const img = document.createElement("img");
+    img.src = p.src.medium;
+    img.loading="lazy";
+    img.onclick = ()=>openModal(p);
+
+    const meta = document.createElement("div");
+    meta.className="meta";
+    meta.innerHTML = `<span>${p.photographer}</span>`;
+
+    const fav = document.createElement("button");
+    fav.className="icon-btn fav";
+    fav.textContent = "❤";
+    if(favorites.includes(p.id)) fav.classList.add("active");
+    fav.onclick = ()=>toggleFav(p,fav);
+
+    meta.appendChild(fav);
+    card.appendChild(img);
+    card.appendChild(meta);
+    grid.appendChild(card);
+  });
+}
+
+function toggleFav(p,btn){
+  if(favorites.includes(p.id)){
+    favorites = favorites.filter(id=>id!==p.id);
+    btn.classList.remove("active");
+  }else{
+    favorites.push(p.id);
+    btn.classList.add("active");
+  }
+  localStorage.setItem("ELBERT_FAV", JSON.stringify(favorites));
+  toast("Favorites updated");
+}
+
+/* ------------------- Modal ------------------- */
+const modal = document.getElementById("modal");
+const modalImg = document.getElementById("modalImg");
+const modalTitle = document.getElementById("modalTitle");
+const modalInfo = document.getElementById("modalInfo");
+const qualitySel = document.getElementById("qualitySel");
+let current = null;
+
+function openModal(p){
+  current = p;
+  modalImg.src = p.src.large;
+  modalTitle.textContent = p.alt || p.photographer;
+  modalInfo.textContent = `Photographer: ${p.photographer}`;
+  modal.classList.add("open");
+}
+
+document.getElementById("closeModal").onclick = ()=> modal.classList.remove("open");
+
+/* Keyboard navigation */
+document.addEventListener("keydown", e=>{
+  if(e.key === "Escape") modal.classList.remove("open");
+  if(!modal.classList.contains("open")) return;
+});
+
+/* Copy URL */
+document.getElementById("copyBtn").onclick = ()=>{
+  const url = current.src[qualitySel.value];
+  navigator.clipboard.writeText(url);
+  toast("URL Copied");
+};
+
+/* Download */
+document.getElementById("downloadBtn").onclick = async()=>{
+  const url = current.src[qualitySel.value];
+  const res = await fetch(url);
+  const blob = await res.blob();
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `elbert-${Date.now()}.jpg`;
+  a.click();
+  toast("Downloading...");
+};
+
+/* Infinite scroll */
+window.onscroll = ()=>{
+  if(window.innerHeight + window.scrollY >= document.body.offsetHeight - 500){
+    if(!loading) fetchImages();
+  }
+};
+
+/* Initial */
+fetchImages();
+
+</script></body>
+                                                                                                                            </html>
